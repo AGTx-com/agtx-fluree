@@ -8,7 +8,7 @@ This fork's features, on the `full-patch` branch, beside the code they describe.
 
 ## Find by symptom
 
-Start here when the engine is slow, wrong or surprising. Each row says what you would notice and where it is already recorded or planned. The record or table row has the measurements, the cause, the fix and its status, so this index never repeats them. The last table lists stock behaviours that are not bugs, checked in this tree's source, so they are designed around rather than diagnosed again. Bugs marked "Report privately" are named here by their effect only.
+Start here when the engine is slow, wrong or surprising. Each row says what you would notice and where it is already recorded or planned. The record or table row has the measurements, the cause, the fix and its status, so this index never repeats them. The last table lists stock behaviours that are not bugs, each checked in this tree's source or Fluree's own docs and numbered S1, S2… so other documents can cite them; they are designed around rather than diagnosed again. Bugs marked "Report privately" are named here by their effect only.
 
 ### Cost
 
@@ -16,15 +16,15 @@ Start here when the engine is slow, wrong or surprising. Each row says what you 
 |---|---|
 | A policy condition runs again for every fact a read or write touches, even when nothing it reads differs | [bug 14](../known-issues/14-policy-condition-rerun-per-fact.md); on reads, feature 13 and [feature 17](17-request-constant-policy-conditions.md) |
 | A condition that reads only the requester, never the fact, still runs once per fact | [feature 17](17-request-constant-policy-conditions.md), building on feature 13 |
-| Each read lowers a policy condition's SPARQL again | feature 14 |
-| An `\|\|` of `EXISTS` tests runs every operand after one already holds | feature 11 |
+| A read lowers a policy condition's SPARQL again for every fact | feature 14 |
+| On reads, an `\|\|` of `EXISTS` tests runs every operand after one already holds | feature 11 |
 | A `UNION` condition runs every branch after one has matched | [bug 9](../known-issues/09-policy-check-drops-row-limit.md) |
 | An `EXISTS` in a policy condition builds the set of every key before checking one fact | feature 12 |
 | A lookup keyed by a `BIND` scans every candidate record | [bug 11](../known-issues/11-lookup-before-bind.md) |
 | A policy condition runs slower than the same ordinary query | feature 7 |
-| A false policy condition reads every result batch | the cost of [bug 6](../known-issues/06-policy-reads-first-batch-only.md)'s fix |
-| A cold query over many ledgers takes the sum of their load times | [feature 16](16-parallel-dataset-loading.md) |
-| The opt-in result cache bypasses any request whose policy has an `f:query` condition | [feature 18](18-cacheable-policy-queries.md) |
+| A false policy condition reads every result batch | [bug 6](../known-issues/06-policy-reads-first-batch-only.md) |
+| A cold query over many ledgers takes the sum of their load times | [feature 16](16-parallel-dataset-loading.md); S3 |
+| The opt-in result cache bypasses any request whose policy has an `f:query` condition | [feature 18](18-cacheable-policy-queries.md); S10 lists the other bypasses |
 | You can't see how much work policy evaluation did | feature 10 |
 
 ### Wrong answers, decisions or stored data
@@ -38,7 +38,7 @@ Start here when the engine is slow, wrong or surprising. Each row says what you 
 | A true policy condition is judged false when its first result batch is empty | [bug 6](../known-issues/06-policy-reads-first-batch-only.md) |
 | An `EXISTS` whose `GRAPH` name comes from a `BIND` inside it never matches | [bug 10](../known-issues/10-exists-bind-graph-name.md) |
 | After an `OPTIONAL` that found nothing, a `GRAPH` block's rows lose the variable it bound | [bug 12](../known-issues/12-graph-drops-unbound-variable.md) |
-| An unsigned insert whose type contains "Credential", or that has a `jws` key, is refused | [bug 17](../known-issues/17-credential-word-refuses-data.md) |
+| An unsigned insert is refused when its top-level node's type contains "Credential" or it has a `jws` key | [bug 17](../known-issues/17-credential-word-refuses-data.md) |
 | A URL `@context` is never loaded, so standard data such as a W3C Verifiable Credential is stored as wrong facts with no warning | the [documented deviation](../known-issues/README.md#documented-deviations-that-store-wrong-data); [feature 15](15-pinned-json-ld-contexts.md) |
 
 ### Validation, history and signing
@@ -49,11 +49,11 @@ Start here when the engine is slow, wrong or surprising. Each row says what you 
 | Removing an edge annotation, its last property or its type leaves the edge unvalidated | feature 2 |
 | Time-pinned reads of a named graph fail with `Not found` after many index builds | [bug 5](../known-issues/05-gc-deletes-live-history-files.md) |
 | The same history query answers differently by index state after an unchanged fact is re-sent | [bug 8](../known-issues/08-history-invents-retraction.md) |
-| A signed write commits without a copy of the signed request | [bug 7](../known-issues/07-signed-envelope-dropped.md) |
+| On a single server, a signed write commits without a copy of the signed request | [bug 7](../known-issues/07-signed-envelope-dropped.md) |
 | The docs' provenance queries for signed writes return nothing, and nothing over HTTP marks a write as signed | [bug 16](../known-issues/16-signed-write-provenance.md) |
-| Credential transactions and ES256 signatures from the docs are refused | [bug 15](../known-issues/15-credential-transactions-documented-not-built.md) |
+| Credential transactions and ECDSA (ES256) signatures from the docs are refused; only EdDSA JWS is accepted | [bug 15](../known-issues/15-credential-transactions-documented-not-built.md) |
 
-### Missing on stock, already added
+### Missing on stock
 
 | You need | Feature |
 |---|---|
@@ -67,22 +67,26 @@ Start here when the engine is slow, wrong or surprising. Each row says what you 
 
 ### Stock behaviours that are not bugs
 
-Checked in this tree's source; each is the engine's intended behaviour, so it is designed around.
+Each is the engine's intended or documented behaviour, so it is designed around.
 
-| Behaviour | Where |
-|---|---|
-| A ledger unused for 30 minutes is unloaded within the next minute, and the next request cold-loads it. The server has no setting for this | `fluree-db-api/src/ledger_manager.rs`, `idle_ttl` |
-| Writes to one ledger run one at a time. The lock covers staging, policy and SHACL checks as well as the commit, and new reads of that ledger wait while a write holds it (read from the lock types, not measured) | `fluree-db-api/src/ledger_manager.rs`, `lock_for_write`; `fluree-db-api/src/tx_builder.rs` |
-| A query naming several ledgers loads and policy-wraps them one after another | `fluree-db-api/src/view/dataset_builder.rs`; feature 16 changes it |
-| A policy condition reads only its own ledger: a `SERVICE` to another ledger or endpoint makes the check error | `fluree-db-query/src/policy/executor.rs`; `fluree-db-query/src/service.rs` |
-| Rules loaded from another ledger (`f:policySource`) judge every write, anonymous ones included, and every write fails if that ledger is missing | `fluree-db-api/src/policy_view.rs` |
-| The opt-in result cache also bypasses multi-ledger (`FROM`), cross-ledger-governed, reasoning, pinned-time and graph-source requests | `fluree-db-api/src/query/result_cache.rs`; `fluree-db-api/src/view/types.rs` |
-| Any trusted issuer can set the identity a request's policies run as (`fluree.identity`, else `sub`); only tokens that choose policies (`fluree.policy`) are limited to the configured policy authorities | `fluree-db-server/src/extract/data_bearer.rs`; `fluree-db-credential/src/jwt_claims.rs` |
-| Unless data auth is `required`, a request without a token names the identity its policies run as, through the `fluree-identity` header or `opts.identity` | `fluree-db-server/src/extract/data_bearer.rs`; `fluree-db-server/src/routes/policy_auth.rs` |
-| Token expiry, not-before and issued-at are checked with a fixed 60-second allowance | `fluree-db-credential/src/jwt_claims.rs`, `CLOCK_SKEW_SECS` |
-| A new event-stream connection first receives the current record of every ledger it subscribes to, then live events. A slow subscriber silently skips missed events, and there is no resume | `fluree-db-server/src/routes/events.rs` |
-| The CLI ignores policy flags (`--as`, `--policy-class` and the rest) on a query routed through the connection path, such as one naming a ledger other than the target | `fluree-db-cli/src/commands/query.rs`, `run_connection_query` |
-| One-shot CLI commands disable ledger caching, so each one cold-loads | `fluree-db-cli/src/context.rs` |
+| # | Behaviour | Where |
+|---|---|---|
+| S1 | A ledger unused for 30 minutes is unloaded within the next minute, and the next request cold-loads it. The server has no setting for this | `fluree-db-api/src/ledger_manager.rs`, `idle_ttl` |
+| S2 | Commits to one ledger run one at a time. A write with a policy context, or a pre-built transaction, also stages inside the lock, policy and SHACL checks included; other writes stage outside it and lock only to commit. New reads of the ledger wait while the lock is held (read from the lock types, not measured) | `fluree-db-api/src/ledger_manager.rs`, `lock_for_write`; `fluree-db-api/src/tx_builder.rs` |
+| S3 | A query naming several ledgers loads and policy-wraps them one after another | `fluree-db-api/src/view/dataset_builder.rs`; see feature 16 |
+| S4 | A policy condition reads only its own ledger. A `SERVICE` to another ledger or endpoint makes the check error, but `SERVICE SILENT` returns no rows, so a `NOT EXISTS` around it holds | `fluree-db-query/src/policy/executor.rs`; `fluree-db-query/src/service.rs` |
+| S5 | A policy condition is always planned against the current state, never as a history query | `fluree-db-query/src/policy/executor.rs` |
+| S6 | Rules loaded from another ledger (`f:policySource`) judge every write, anonymous ones included, and every write fails if that ledger is missing | `fluree-db-api/src/policy_view.rs` |
+| S7 | A cross-ledger source that pins a time (`f:atT`) is rejected | `fluree-db-api/src/cross_ledger/resolver.rs` |
+| S8 | Under a cross-ledger policy source, a request's identity only binds: it resolves in the data ledger and cannot choose rules | `docs/security/cross-ledger-policy.md`, "Identity binding under cross-ledger policy" |
+| S9 | A request with no identity, policy class or inline policy is governed by the ledger's configured policy defaults; a ledger without them reads open. Fluree's cross-ledger docs say otherwise; not yet run | `fluree-db-api/src/view/fluree_ext.rs`, `wrap_policy_defaults` |
+| S10 | The opt-in result cache also bypasses multi-ledger (`FROM`), cross-ledger-governed, reasoning, pinned-time and graph-source requests | `fluree-db-api/src/query/result_cache.rs`; `fluree-db-api/src/view/types.rs`; `fluree-db-api/src/query/mod.rs` |
+| S11 | Any trusted issuer can set the identity a request's policies run as (`fluree.identity`, else `sub`); only tokens that choose policies (`fluree.policy`) are limited to the configured policy authorities | `fluree-db-server/src/extract/data_bearer.rs`; `fluree-db-credential/src/jwt_claims.rs` |
+| S12 | Unless data auth is `required`, a request without a token names the identity its policies run as, through the `fluree-identity` header or `opts.identity` | `fluree-db-server/src/extract/data_bearer.rs`; `fluree-db-server/src/routes/policy_auth.rs` |
+| S13 | Token expiry, not-before and issued-at are checked with a fixed 60-second allowance | `fluree-db-credential/src/jwt_claims.rs`, `CLOCK_SKEW_SECS` |
+| S14 | A new event-stream connection first receives the current record of every ledger it subscribes to, then live events. A slow subscriber silently skips missed events, and there is no resume | `fluree-db-server/src/routes/events.rs` |
+| S15 | The CLI ignores policy flags (`--as`, `--policy-class` and the rest) on a query routed through the connection path, such as one naming a ledger other than the target | `fluree-db-cli/src/commands/query.rs`, `run_connection_query` |
+| S16 | One-shot CLI commands disable ledger caching, so each one cold-loads | `fluree-db-cli/src/context.rs` |
 
 ## Built, on this branch
 
