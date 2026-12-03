@@ -40,9 +40,16 @@ use tracing::Instrument;
 ///
 /// Keyed by the parsed [`LedgerId`], so `ledger` and `ledger:main` are one
 /// ledger here.
-#[derive(Default, Clone)]
+///
+/// When the loads are made before the sources are read
+/// ([`Fluree::preload_dataset_ledgers`]), a load that failed is held here
+/// with its error, until the first source naming that ledger and time takes
+/// it: that source gets the error its own load would have returned, where
+/// loading again could get the ledger cache's flattened copy of it.
+#[derive(Default)]
 pub(crate) struct LedgerLoads {
     loads: Vec<(LedgerId, Option<TimeSpec>, GraphDb)>,
+    failed: Vec<(LedgerId, Option<TimeSpec>, ApiError)>,
 }
 
 impl LedgerLoads {
@@ -53,6 +60,16 @@ impl LedgerLoads {
             .map(|(_, _, view)| view.clone())
     }
 
+    /// The held failure of `ledger_id` at `spec`, if any. Taken, so a later
+    /// source naming them loads again.
+    fn take_failed(&mut self, ledger_id: &LedgerId, spec: Option<&TimeSpec>) -> Option<ApiError> {
+        let index = self
+            .failed
+            .iter()
+            .position(|(id, at, _)| id == ledger_id && at.as_ref() == spec)?;
+        Some(self.failed.remove(index).2)
+    }
+
     fn insert(&mut self, ledger_id: LedgerId, spec: Option<&TimeSpec>, view: &GraphDb) {
         self.loads.push((ledger_id, spec.cloned(), view.clone()));
     }
@@ -61,6 +78,30 @@ impl LedgerLoads {
     /// sources are read ([`Fluree::preload_dataset_ledgers`]).
     pub(crate) fn insert_loaded(&mut self, id: LedgerId, spec: Option<TimeSpec>, view: GraphDb) {
         self.loads.push((id, spec, view));
+    }
+
+    /// Hold `error`, the failed load of `id` at `spec` made before the
+    /// dataset's sources are read, for the first source naming them.
+    pub(crate) fn insert_failed(&mut self, id: LedgerId, spec: Option<TimeSpec>, error: ApiError) {
+        self.failed.push((id, spec, error));
+    }
+
+    /// The loaded (ledger, time) pairs, in order, with each view's `t`.
+    #[cfg(test)]
+    pub(crate) fn loaded_pairs(&self) -> Vec<(LedgerId, Option<TimeSpec>, i64)> {
+        self.loads
+            .iter()
+            .map(|(id, at, view)| (id.clone(), at.clone(), view.t))
+            .collect()
+    }
+
+    /// The (ledger, time) pairs whose failure is held, in order.
+    #[cfg(test)]
+    pub(crate) fn failed_pairs(&self) -> Vec<(LedgerId, Option<TimeSpec>)> {
+        self.failed
+            .iter()
+            .map(|(id, at, _)| (id.clone(), at.clone()))
+            .collect()
     }
 }
 
@@ -648,6 +689,9 @@ impl Fluree {
     ) -> Result<GraphDb> {
         if let Some(view) = loads.get(ledger_id, spec) {
             return Ok(view);
+        }
+        if let Some(error) = loads.take_failed(ledger_id, spec) {
+            return Err(error);
         }
         let view = match spec {
             None => self.load_graph_db(ledger_id).await?,
