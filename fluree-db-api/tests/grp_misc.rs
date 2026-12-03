@@ -9,6 +9,8 @@ mod it_annotation_filter_pushdown;
 mod it_compile_breakdown;
 #[path = "it_count_distinct_objects.rs"]
 mod it_count_distinct_objects;
+#[path = "it_dataset_parallel_load.rs"]
+mod it_dataset_parallel_load;
 #[path = "it_debug_graph_ids.rs"]
 mod it_debug_graph_ids;
 #[path = "it_decimal_exactness.rs"]

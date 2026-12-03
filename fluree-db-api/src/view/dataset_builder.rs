@@ -18,7 +18,6 @@ macro_rules! build_dataset_view_from_spec {
         apply_policy = $apply_policy:expr $(,)?
     ) => {{
         let spec = $spec;
-        let mut loads = LedgerLoads::default();
 
         // History/changes queries are a Fluree dataset extension.
         // In this mode, the "from" array specifies a (from,to) range on ONE ledger,
@@ -52,6 +51,13 @@ macro_rules! build_dataset_view_from_spec {
             }
             Ok(dataset)
         } else {
+            // The switch is read once, here, before any load is spawned. With it
+            // on, the dataset's ledgers load concurrently first and the loops
+            // below read those loads; with it off, the loops load as they go.
+            let mut loads = match fluree_db_core::read_switches().dataset_parallel_load {
+                Some(cap) => $self.preload_dataset_ledgers(spec, cap).await,
+                None => LedgerLoads::default(),
+            };
             let mut dataset_db = DataSetDb::new();
             let mut members = Vec::with_capacity(spec.default_graphs.len());
 

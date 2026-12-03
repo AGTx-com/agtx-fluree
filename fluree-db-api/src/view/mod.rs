@@ -153,6 +153,7 @@ mod dataset_builder;
 mod dataset_query;
 mod explain;
 mod fluree_ext;
+mod parallel_load;
 pub(crate) mod query;
 mod query_builder;
 mod query_input;

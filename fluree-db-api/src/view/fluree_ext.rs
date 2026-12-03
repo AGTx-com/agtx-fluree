@@ -40,7 +40,7 @@ use tracing::Instrument;
 ///
 /// Keyed by the parsed [`LedgerId`], so `ledger` and `ledger:main` are one
 /// ledger here.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct LedgerLoads {
     loads: Vec<(LedgerId, Option<TimeSpec>, GraphDb)>,
 }
@@ -55,6 +55,12 @@ impl LedgerLoads {
 
     fn insert(&mut self, ledger_id: LedgerId, spec: Option<&TimeSpec>, view: &GraphDb) {
         self.loads.push((ledger_id, spec.cloned(), view.clone()));
+    }
+
+    /// Record `view` as the load of `id` at `spec`, made before the dataset's
+    /// sources are read ([`Fluree::preload_dataset_ledgers`]).
+    pub(crate) fn insert_loaded(&mut self, id: LedgerId, spec: Option<TimeSpec>, view: GraphDb) {
+        self.loads.push((id, spec, view));
     }
 }
 
