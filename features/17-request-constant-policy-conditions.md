@@ -19,7 +19,7 @@ Measured on this fork's pinned build (`64f56de8389c`): one read of 600 subjects 
 | Policy | Warm p50 |
 |---|---|
 | The reader-only condition above | 108 ms |
-| A per-subject condition (`ASK { $this <…/seller> $identity }`) | 97 ms |
+| A per-subject condition (`ASK { $this <…/owner> $identity }`) | 97 ms |
 | A policy that simply allows | 14 ms |
 | The reader-only condition on the policy-reuse spike build, every switch off | 52 ms |
 | The same with all eight read switches on, fact-free reuse (feature 13) among them | 43 ms |
