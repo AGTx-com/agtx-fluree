@@ -20,8 +20,9 @@ use fluree_db_core::{FlakeValue, GraphDbRef, IndexType, LedgerSnapshot, Sid};
 use fluree_db_core::{RangeMatch, RangeOptions, RangeTest};
 use fluree_db_novelty::{Novelty, StatsAssemblyError, StatsLookup};
 use fluree_db_policy::{
-    build_policy_set, ConditionState, PolicyAction, PolicyContext, PolicyQuery,
-    PolicyQueryLanguage, PolicyRestriction, PolicyValue, PolicyWrapper, TargetMode, WriteVerbs,
+    build_policy_set, traits_key, ConditionState, PolicyAction, PolicyContext, PolicyQuery,
+    PolicyQueryLanguage, PolicyQueryTraits, PolicyRestriction, PolicySet, PolicyValue,
+    PolicyWrapper, TargetMode, WriteVerbs,
 };
 use fluree_db_query::{execute_pattern, Binding, Ref, Term, TriplePattern, VarRegistry};
 use fluree_vocab::rdf::TYPE as RDF_TYPE_IRI;
@@ -613,7 +614,46 @@ pub(crate) async fn build_policy_context_with_sources(
     );
 
     // Create context with identity
-    Ok(PolicyContext::new(wrapper, identity_sid))
+    let context = PolicyContext::new(wrapper, identity_sid);
+
+    // Request-constant conditions: classify each view condition once, so one
+    // that reads nothing of the fact can be decided once per context. The
+    // switch is read on this thread, where a test's override applies; off,
+    // no condition is parsed here and the context is exactly as built above.
+    // A native graph override's context is built by its own call to this
+    // function (`policy_view::build_graph_policy_contexts`), so its
+    // conditions are classified there.
+    if !fluree_db_core::read_switches().policy_request_constant {
+        return Ok(context);
+    }
+    let executor = fluree_db_query::QueryPolicyExecutor::with_overlay(snapshot, overlay, to_t);
+    let traits = classify_view_conditions(context.wrapper.view(), &executor);
+    Ok(context.with_query_traits(traits, true))
+}
+
+/// What each `f:query` condition of a view set reads, keyed as the context
+/// looks it up ([`traits_key`]). A condition that does not classify (Cypher,
+/// or one that fails to parse) gets no entry and is evaluated per fact as
+/// before: classifying never fails the request.
+fn classify_view_conditions(
+    view: &PolicySet,
+    executor: &fluree_db_query::QueryPolicyExecutor<'_>,
+) -> HashMap<(u8, String), PolicyQueryTraits> {
+    let mut tried = HashSet::new();
+    let mut traits = HashMap::new();
+    for restriction in &view.restrictions {
+        let PolicyValue::Query(query) = &restriction.value else {
+            continue;
+        };
+        let key = traits_key(query);
+        if !tried.insert(key.clone()) {
+            continue;
+        }
+        if let Ok(query_traits) = executor.classify_policy_query(query) {
+            traits.insert(key, query_traits);
+        }
+    }
+    traits
 }
 
 /// Returns `true` iff `identity_iri` exists as a subject in the default policy
@@ -1984,6 +2024,75 @@ mod tests {
                 }
             }
         }
+    }
+
+    // ========================================================================
+    // f:query classification (SPARQL rules lower only once this crate has
+    // registered SPARQL support, so they are classified here)
+    // ========================================================================
+
+    fn sparql(source: &str) -> PolicyQuery {
+        PolicyQuery {
+            source: source.to_string(),
+            language: PolicyQueryLanguage::Sparql,
+            state: ConditionState::Pre,
+        }
+    }
+
+    fn classify(query: PolicyQuery) -> PolicyQueryTraits {
+        crate::sparql_lang::ensure_sparql_support_registered();
+        let snapshot = LedgerSnapshot::genesis("classify:main");
+        fluree_db_query::QueryPolicyExecutor::new(&snapshot)
+            .classify_policy_query(&query)
+            .expect("condition classifies")
+    }
+
+    #[test]
+    fn classify_reader_only_sparql() {
+        assert_eq!(
+            classify(sparql("ASK { $identity <http://example.org/memberOf> ?g }")),
+            PolicyQueryTraits {
+                reads_fact_variables: false,
+                pure: true
+            }
+        );
+    }
+
+    #[test]
+    fn classify_this() {
+        assert!(
+            classify(sparql("ASK { $this <http://example.org/owner> $identity }"))
+                .reads_fact_variables
+        );
+    }
+
+    #[test]
+    fn classify_value() {
+        assert!(
+            classify(sparql("ASK { $identity <http://example.org/sees> $value }"))
+                .reads_fact_variables
+        );
+    }
+
+    #[test]
+    fn classify_op() {
+        assert!(classify(sparql("ASK { FILTER($op = \"assert\") }")).reads_fact_variables);
+    }
+
+    #[test]
+    fn classify_predicate() {
+        assert!(
+            classify(sparql(
+                "ASK { $identity <http://example.org/may> $predicate }"
+            ))
+            .reads_fact_variables
+        );
+    }
+
+    /// Review Focus 5: a condition calling `NOW()` is never request-constant.
+    #[test]
+    fn classify_now_is_impure() {
+        assert!(!classify(sparql("ASK { $identity <http://example.org/memberOf> ?g . FILTER(NOW() > \"2000-01-01T00:00:00Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>) }")).pure);
     }
 
     // ========================================================================

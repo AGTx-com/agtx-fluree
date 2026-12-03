@@ -57,7 +57,7 @@ mod wire;
 pub use class_lookup::{lookup_subject_classes, populate_class_cache, populate_class_cache_in};
 pub use error::{PolicyError, Result};
 pub use evaluate::{
-    build_policy_values_clause, filter_by_required, ClassState, PolicyContext,
+    build_policy_values_clause, filter_by_required, traits_key, ClassState, PolicyContext,
     UNBOUND_IDENTITY_PREFIX,
 };
 pub use index::build_policy_set;
@@ -65,8 +65,8 @@ pub use query_eval::{NoOpQueryExecutor, PolicyQueryExecutor, PolicyQueryFut};
 pub use schema::{is_schema_flake, is_schema_predicate};
 pub use types::{
     ConditionState, FlakePolicyEntry, PolicyAction, PolicyDecision, PolicyQuery,
-    PolicyQueryLanguage, PolicyRestriction, PolicySet, PolicyValue, PolicyWrapper,
-    PropertyPolicyEntry, TargetMode, WriteFlakeInfo, WriteVerb, WriteVerbs,
+    PolicyQueryLanguage, PolicyQueryTraits, PolicyRestriction, PolicySet, PolicyValue,
+    PolicyWrapper, PropertyPolicyEntry, TargetMode, WriteFlakeInfo, WriteVerb, WriteVerbs,
 };
 pub use wire::{
     build_policy_set_from_wire, wire_to_restrictions, PolicyArtifactWire, WireOrigin,

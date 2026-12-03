@@ -82,6 +82,27 @@ pub struct PolicyQuery {
     pub state: ConditionState,
 }
 
+/// What a policy condition's query reads, decided from its text when a
+/// request's policy context is built, without running it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicyQueryTraits {
+    /// The query names a variable bound to the fact being judged: `?$this`,
+    /// `?$value`, `?$op` or `?$predicate`, as JSON-LD rules spell them or as
+    /// SPARQL rules register them (`?this`, `?value`, `?op`, `?predicate`).
+    pub reads_fact_variables: bool,
+    /// Two runs against the same ledger state give the same answer: no
+    /// clock or random function, and nothing read from outside the ledger
+    /// (remote `SERVICE`, search, graph source).
+    pub pure: bool,
+}
+
+impl PolicyQueryTraits {
+    /// The condition gives the same answer for every fact of a request.
+    pub fn request_constant(&self) -> bool {
+        !self.reads_fact_variables && self.pure
+    }
+}
+
 /// Target mode for a policy restriction
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TargetMode {

@@ -40,6 +40,13 @@ fn modifiers(
         })
 }
 
+/// [`result_cache_bypass`] for bare WHERE patterns, such as a policy
+/// condition lowers to: why two runs of them against the same ledger state
+/// can differ, or `None` when they cannot.
+pub fn patterns_cache_bypass(patterns: &[Pattern]) -> Option<&'static str> {
+    self::patterns(patterns)
+}
+
 fn patterns(patterns: &[Pattern]) -> Option<&'static str> {
     patterns.iter().find_map(pattern)
 }

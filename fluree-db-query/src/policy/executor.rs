@@ -5,6 +5,7 @@
 use crate::binding::Binding;
 use crate::context::ExecutionContext;
 use crate::execute::build_where_operators_seeded;
+use crate::ir::result_cache::patterns_cache_bypass;
 use crate::ir::Pattern;
 use crate::operator::Operator;
 use crate::var_registry::VarRegistry;
@@ -13,7 +14,7 @@ use fluree_db_core::{
 };
 use fluree_db_policy::{
     ConditionState, PolicyQuery, PolicyQueryExecutor, PolicyQueryFut, PolicyQueryLanguage,
-    Result as PolicyResult, UNBOUND_IDENTITY_PREFIX,
+    PolicyQueryTraits, Result as PolicyResult, UNBOUND_IDENTITY_PREFIX,
 };
 use fluree_vocab::namespaces::{EMPTY, RDF, XSD};
 use fluree_vocab::{rdf_names, xsd_names};
@@ -126,6 +127,10 @@ fn sparql_var_name(json_ld_name: &str) -> String {
     }
 }
 
+/// The special variables bound to the fact being judged, as JSON-LD rules
+/// name them. SPARQL rules register them as [`sparql_var_name`] maps them.
+const FACT_VARIABLES: [&str; 4] = ["?$this", "?$value", "?$op", "?$predicate"];
+
 /// True when a binding value is the never-match unbound-identity marker.
 fn is_unbound_marker(value: &FlakeValue) -> bool {
     matches!(value, FlakeValue::Ref(sid) if sid.name.starts_with(UNBOUND_IDENTITY_PREFIX))
@@ -208,6 +213,37 @@ fn default_literal_datatype(value: &FlakeValue) -> Option<Sid> {
         _ => return None,
     };
     Some(Sid::new(XSD, name))
+}
+
+/// A JSON-LD condition's source as a query object, its `ask` form
+/// normalized onto `where`. Shared by evaluation and classification so both
+/// read a rule the same way.
+fn jsonld_condition(source: &str) -> PolicyResult<serde_json::Map<String, serde_json::Value>> {
+    let query_json: serde_json::Value = serde_json::from_str(source).map_err(|e| {
+        fluree_db_policy::PolicyError::QueryExecution {
+            message: format!("Invalid policy query JSON: {e}"),
+        }
+    })?;
+
+    let serde_json::Value::Object(mut obj) = query_json else {
+        return Err(fluree_db_policy::PolicyError::QueryExecution {
+            message: "Policy query must be a JSON object".to_string(),
+        });
+    };
+
+    // Accept the query language's `ask` form as the preferred spelling
+    // of a condition — its value IS a where-pattern, so it normalizes
+    // onto the same existence-check path as the legacy `{"where": ...}`
+    // form. Both keys together is ambiguous and fails closed (deny).
+    if let Some(ask) = obj.remove("ask") {
+        if obj.contains_key("where") {
+            return Err(fluree_db_policy::PolicyError::QueryExecution {
+                message: "Policy query cannot carry both 'ask' and 'where'".to_string(),
+            });
+        }
+        obj.insert("where".to_string(), ask);
+    }
+    Ok(obj)
 }
 
 impl QueryPolicyExecutor<'_> {
@@ -312,30 +348,7 @@ impl QueryPolicyExecutor<'_> {
         // - select forced to ["?$this"]
         // - limit forced to 1
         // - VALUES injected into WHERE for special variables (?$this, ?$identity, etc.)
-        let mut query_json: serde_json::Value = serde_json::from_str(source).map_err(|e| {
-            fluree_db_policy::PolicyError::QueryExecution {
-                message: format!("Invalid policy query JSON: {e}"),
-            }
-        })?;
-
-        let obj = query_json.as_object_mut().ok_or_else(|| {
-            fluree_db_policy::PolicyError::QueryExecution {
-                message: "Policy query must be a JSON object".to_string(),
-            }
-        })?;
-
-        // Accept the query language's `ask` form as the preferred spelling
-        // of a condition — its value IS a where-pattern, so it normalizes
-        // onto the same existence-check path as the legacy `{"where": ...}`
-        // form. Both keys together is ambiguous and fails closed (deny).
-        if let Some(ask) = obj.remove("ask") {
-            if obj.contains_key("where") {
-                return Err(fluree_db_policy::PolicyError::QueryExecution {
-                    message: "Policy query cannot carry both 'ask' and 'where'".to_string(),
-                });
-            }
-            obj.insert("where".to_string(), ask);
-        }
+        let mut obj = jsonld_condition(source)?;
 
         // Force select + limit for policy queries
         obj.insert(
@@ -418,6 +431,7 @@ impl QueryPolicyExecutor<'_> {
                 obj.insert("where".to_string(), serde_json::json!([values_clause]));
             }
         }
+        let query_json = serde_json::Value::Object(obj);
 
         // Create a variable registry for this query execution
         let mut vars = VarRegistry::new();
@@ -514,6 +528,73 @@ impl QueryPolicyExecutor<'_> {
         );
 
         self.run_existence_check(&vars, &patterns, state).await
+    }
+
+    /// Decide what a policy condition reads, without running it: whether it
+    /// names a variable bound to the fact being judged, and whether it is
+    /// pure (its patterns give [`patterns_cache_bypass`] no reason to
+    /// bypass).
+    ///
+    /// The condition is parsed or lowered as evaluation does, into a fresh
+    /// registry, with no special variable pre-registered or seeded, so only
+    /// the variables the rule itself uses are registered. A JSON-LD rule
+    /// projects `*` here instead of evaluation's forced `?$this`.
+    ///
+    /// A Cypher rule is unclassified (its condition values substitute into
+    /// the query before lowering, so the registry cannot show which it
+    /// reads), as is one that fails to parse: both return `Err`, and the
+    /// caller evaluates them per fact as before.
+    pub fn classify_policy_query(&self, query: &PolicyQuery) -> PolicyResult<PolicyQueryTraits> {
+        let mut vars = VarRegistry::new();
+        let patterns = match query.language {
+            PolicyQueryLanguage::JsonLd => {
+                let mut obj = jsonld_condition(&query.source)?;
+                obj.insert(
+                    "select".to_string(),
+                    serde_json::Value::String("*".to_string()),
+                );
+                obj.insert("limit".to_string(), serde_json::Value::from(1));
+                // Evaluation replaces a missing or malformed `where` with its
+                // VALUES alone: no pattern of the rule's own.
+                if !matches!(
+                    obj.get("where"),
+                    Some(serde_json::Value::Array(_) | serde_json::Value::Object(_))
+                ) {
+                    obj.insert("where".to_string(), serde_json::Value::Array(Vec::new()));
+                }
+                let query_json = serde_json::Value::Object(obj);
+                crate::parse::parse_query(&query_json, self.snapshot, &mut vars, None)
+                    .map_err(|e| fluree_db_policy::PolicyError::QueryExecution {
+                        message: format!("Failed to parse policy query: {e}"),
+                    })?
+                    .patterns
+            }
+            PolicyQueryLanguage::Sparql => {
+                let support = crate::lang_support::sparql_support().ok_or_else(|| {
+                    fluree_db_policy::PolicyError::QueryExecution {
+                        message: "SPARQL policy support is not registered in this process"
+                            .to_string(),
+                    }
+                })?;
+                (support.lower_policy_query)(&query.source, self.snapshot, &mut vars).map_err(
+                    |e| fluree_db_policy::PolicyError::QueryExecution {
+                        message: format!("Failed to parse SPARQL policy query: {e}"),
+                    },
+                )?
+            }
+            other => {
+                return Err(fluree_db_policy::PolicyError::QueryExecution {
+                    message: format!("{} policy query is unclassified", other.as_str()),
+                })
+            }
+        };
+        let reads_fact_variables = FACT_VARIABLES.iter().any(|name| {
+            vars.get(name).is_some() || vars.get(&sparql_var_name(name)).is_some()
+        });
+        Ok(PolicyQueryTraits {
+            reads_fact_variables,
+            pure: patterns_cache_bypass(&patterns).is_none(),
+        })
     }
 
     /// Execute WHERE patterns with a root (policy-free) context and report
@@ -810,5 +891,41 @@ mod tests {
         .await;
         assert!(!allowed);
         assert_eq!(branches, 2);
+    }
+
+    fn jsonld(source: &str) -> PolicyQuery {
+        PolicyQuery {
+            source: source.to_string(),
+            language: PolicyQueryLanguage::JsonLd,
+            state: ConditionState::Pre,
+        }
+    }
+
+    fn classify(query: PolicyQuery) -> fluree_db_policy::PolicyQueryTraits {
+        let snapshot = LedgerSnapshot::genesis("test:main");
+        QueryPolicyExecutor::new(&snapshot)
+            .classify_policy_query(&query)
+            .expect("condition classifies")
+    }
+
+    /// A rule that reads only who is asking is the same for every fact.
+    #[test]
+    fn classify_reader_only_jsonld() {
+        assert!(classify(jsonld(
+            r#"{"where": {"@id": "?$identity", "http://example.org/memberOf": "?g"}}"#
+        ))
+        .request_constant());
+    }
+
+    /// The `select ["?$this"]` evaluation forces is not counted, but a where
+    /// pattern that names `?$this` is.
+    #[test]
+    fn classify_this_jsonld() {
+        assert!(
+            classify(jsonld(
+                r#"{"where": {"@id": "?$this", "http://example.org/owner": "?$identity"}}"#
+            ))
+            .reads_fact_variables
+        );
     }
 }

@@ -10,13 +10,13 @@
 use crate::query_eval::PolicyQueryExecutor;
 use crate::schema::is_schema_flake;
 use crate::types::{
-    FlakePolicyEntry, PolicyDecision, PolicyRestriction, PolicySet, PolicyValue, PolicyWrapper,
-    TargetMode, WriteFlakeInfo,
+    FlakePolicyEntry, PolicyDecision, PolicyQuery, PolicyQueryTraits, PolicyRestriction,
+    PolicySet, PolicyValue, PolicyWrapper, TargetMode, WriteFlakeInfo,
 };
 use crate::Result;
 use fluree_db_core::{FlakeValue, GraphDbRef, GraphId, OverlayProvider, Sid, Tracker};
 use std::collections::HashSet;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use uuid::Uuid;
 
 /// Parameters for flake policy evaluation.
@@ -108,6 +108,12 @@ impl ClassState {
 /// checks. See the `class_cache` field docs for what the state holds.
 type ClassCache = Arc<RwLock<std::collections::HashMap<(ClassState, Sid), Vec<Sid>>>>;
 
+/// The key a condition's traits are kept under: its language and source
+/// text, so restrictions that share a condition share its traits.
+pub fn traits_key(q: &PolicyQuery) -> (u8, String) {
+    (q.language as u8, q.source.clone())
+}
+
 /// Policy context for evaluation
 ///
 /// Holds the policy wrapper, grounded identity, and class cache.
@@ -149,6 +155,20 @@ pub struct PolicyContext {
     /// Compiled native f:GraphConfig overrides from the same committed snapshot.
     /// These are execution contexts, not ledger records or caller bindings.
     graph_overrides: Arc<std::collections::HashMap<String, PolicyContext>>,
+    /// What each `f:query` condition of the view set reads, by
+    /// [`traits_key`]. Empty unless request-constant conditions are on; a
+    /// condition with no entry is evaluated per fact.
+    query_traits: Arc<std::collections::HashMap<(u8, String), PolicyQueryTraits>>,
+    /// Whether a request-constant condition is decided once per context
+    /// (`FLUREE_POLICY_REQUEST_CONSTANT`, read when the context is built).
+    request_constant: bool,
+    /// Answers of request-constant conditions, by [`traits_key`] and
+    /// condition state. They live only as long as this context.
+    #[expect(
+        dead_code,
+        reason = "read once request-constant conditions are decided per context"
+    )]
+    constant_answers: Arc<Mutex<std::collections::HashMap<(u8, String, u8), bool>>>,
 }
 
 impl PolicyContext {
@@ -163,7 +183,28 @@ impl PolicyContext {
             reasoned: false,
             class_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
             graph_overrides: Arc::new(std::collections::HashMap::new()),
+            query_traits: Arc::new(std::collections::HashMap::new()),
+            request_constant: false,
+            constant_answers: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
+    }
+
+    /// Attach what each `f:query` condition of the view set reads, and
+    /// whether a condition that reads nothing of the fact is decided once
+    /// per context.
+    pub fn with_query_traits(
+        mut self,
+        traits: std::collections::HashMap<(u8, String), PolicyQueryTraits>,
+        request_constant: bool,
+    ) -> Self {
+        self.query_traits = Arc::new(traits);
+        self.request_constant = request_constant;
+        self
+    }
+
+    /// What `q` reads, when it was classified.
+    pub fn query_traits(&self, q: &PolicyQuery) -> Option<PolicyQueryTraits> {
+        self.query_traits.get(&traits_key(q)).copied()
     }
 
     /// This context, for a query that reads reasoned facts. It shares the
