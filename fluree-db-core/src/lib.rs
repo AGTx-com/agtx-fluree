@@ -71,6 +71,7 @@ pub mod query_bounds;
 pub mod range;
 pub mod range_provider;
 pub mod rdf_list;
+pub mod read_switches;
 pub mod runtime_small_dicts;
 pub mod same_t;
 pub mod schema_hierarchy;
@@ -180,6 +181,7 @@ pub use range::{
     BATCHED_JOIN_SIZE,
 };
 pub use range_provider::{RangeProvider, RangeQuery};
+pub use read_switches::{read_switches, ReadSwitches};
 pub use runtime_small_dicts::RuntimeSmallDicts;
 pub use schema_hierarchy::{
     compute_schema_hierarchy_with_overlay, SchemaHierarchy, SchemaHierarchyCache,
