@@ -1,6 +1,6 @@
 # 18. Cacheable policy queries
 
-**Status: planned, not started.** Behind the startup switch `FLUREE_POLICY_CACHEABLE_QUERIES`, off by default. Generic: it names no application, vocabulary or deployment.
+**Status: deferred on 2 December 2026, not started.** A request whose rules come from another ledger (`f:policySource`) bypasses the result cache for that reason alone (S10 in the README's find-by-symptom index), with or without this feature, so it helps only ledgers that hold their own rules. Caching answers under rules from another ledger would need the rule ledger's commit in the cache key; that is a separate change, not planned. Behind the startup switch `FLUREE_POLICY_CACHEABLE_QUERIES`, off by default. Generic: it names no application, vocabulary or deployment.
 
 **What it fixes.** The opt-in query-result cache never answers a request whose policy has an `f:query` restriction, even when that restriction is pure. So reads under any query-based policy are never cached.
 
