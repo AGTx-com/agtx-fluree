@@ -14,7 +14,8 @@ Start here when the engine is slow, wrong or surprising. Each row says what you 
 
 | What you notice | Recorded as |
 |---|---|
-| A policy condition runs again for every fact a read or write touches, even when nothing it reads differs | [bug 14](../known-issues/14-policy-condition-rerun-per-fact.md); on reads, feature 13 and [feature 17](17-request-constant-policy-conditions.md) |
+| A policy condition runs again for every fact a read or write touches, even when nothing it reads differs | [bug 14](../known-issues/14-policy-condition-rerun-per-fact.md); on reads, feature 13 and [feature 17](17-request-constant-policy-conditions.md); on writes, [feature 19](19-write-policy-reuse.md) |
+| A large write's policy checks take the sum of its facts' checks, one after another | [feature 20](20-parallel-write-checks.md) |
 | A condition that reads only the requester, never the fact, still runs once per fact | [feature 17](17-request-constant-policy-conditions.md), building on feature 13 |
 | A read lowers a policy condition's SPARQL again for every fact | feature 14 |
 | On reads, an `\|\|` of `EXISTS` tests runs every operand after one already holds | feature 11 |
@@ -116,7 +117,7 @@ These join this branch with the engine release. They are on the local `policy-re
 | 13 | Fact-free reuse | A view-policy branch that reads none of the fact's variables runs once for each set of seed values and is replayed for the rest of the read | `FLUREE_POLICY_FACT_FREE`, off by default |
 | 14 | Lower once | A read lowers each policy condition's SPARQL once and reuses it | `FLUREE_POLICY_LOWER_ONCE`, off by default |
 
-The write-side counterparts are measurement spikes on scratch branches, not features yet.
+The write-side counterparts are measurement spikes on scratch branches, not features yet; [feature 19](19-write-policy-reuse.md) plans the first.
 
 ## Planned
 
@@ -126,3 +127,5 @@ The write-side counterparts are measurement spikes on scratch branches, not feat
 | 16 | Parallel dataset loading: a query naming many ledgers loads them concurrently, with a cap, keeping their order | Each `FROM` / `FROM NAMED` source loads one after another, so a cold query across many ledgers takes the sum of their load times | Planned, 2 December 2026 | [16-parallel-dataset-loading.md](16-parallel-dataset-loading.md) |
 | 17 | Request-constant policy conditions: a condition that reads no fact variable runs once per request and source | Such a condition re-runs for every fact a request touches (the read side of bug 14 on `main`) | Planned, 2 December 2026 | [17-request-constant-policy-conditions.md](17-request-constant-policy-conditions.md) |
 | 18 | Cacheable policy queries: a pure `f:query` restriction no longer makes the result cache bypass the request | Any `f:query` restriction makes the opt-in result cache bypass the request | Deferred, 2 December 2026: a request whose rules come from another ledger bypasses the cache anyway (S10) | [18-cacheable-policy-queries.md](18-cacheable-policy-queries.md) |
+| 19 | Write-side policy reuse: within one write, a policy condition with the same inputs runs once | Each staged fact re-runs every condition (the write side of bug 14 on `main`) | Planned, 3 December 2026 | [19-write-policy-reuse.md](19-write-policy-reuse.md) |
+| 20 | Parallel write checks: a write's staged facts are checked concurrently, up to a cap, returning the same first refusal | The checks run one after another, inside the commit lock (S2) | Planned, 3 December 2026; after 19 | [20-parallel-write-checks.md](20-parallel-write-checks.md) |
