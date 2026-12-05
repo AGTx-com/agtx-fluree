@@ -47,6 +47,7 @@ Start here when the engine is slow, wrong or surprising. Each row says what you 
 | What you notice | Recorded as |
 |---|---|
 | A ledger whose shapes come from another ledger accepts data they forbid, until it has used the shapes' namespaces | [bug 13](../known-issues/13-cross-ledger-shapes-skipped.md) |
+| A SHACL check that reads one graph per record needs a config entry for every new graph, and an entry naming a graph that doesn't exist yet fails every write | [feature 21](21-additional-data-graphs-by-prefix.md) |
 | Removing an edge annotation, its last property or its type leaves the edge unvalidated | feature 2 |
 | Time-pinned reads of a named graph fail with `Not found` after many index builds | [bug 5](../known-issues/05-gc-deletes-live-history-files.md) |
 | The same history query answers differently by index state after an unchanged fact is re-sent | [bug 8](../known-issues/08-history-invents-retraction.md) |
@@ -129,3 +130,4 @@ The write-side counterparts are measurement spikes on scratch branches, not feat
 | 18 | Cacheable policy queries: a pure `f:query` restriction no longer makes the result cache bypass the request | Any `f:query` restriction makes the opt-in result cache bypass the request | Deferred, 2 December 2026: a request whose rules come from another ledger bypasses the cache anyway (S10) | [18-cacheable-policy-queries.md](18-cacheable-policy-queries.md) |
 | 19 | Write-side policy reuse: within one write, a policy condition with the same inputs runs once | Each staged fact re-runs every condition (the write side of bug 14 on `main`) | Planned, 3 December 2026 | [19-write-policy-reuse.md](19-write-policy-reuse.md) |
 | 20 | Parallel write checks: a write's staged facts are checked concurrently, up to a cap, returning the same first refusal | The checks run one after another, inside the commit lock (S2) | Planned, 3 December 2026; after 19 | [20-parallel-write-checks.md](20-parallel-write-checks.md) |
+| 21 | Extra SHACL data graphs by name prefix: an `f:additionalDataSource` entry may name every graph whose IRI starts with a prefix, resolved on each write | Each entry names one graph, so one graph per record needs a config entry per record, and an entry for a graph that doesn't exist yet fails every write | Planned, 4 December 2026 | [21-additional-data-graphs-by-prefix.md](21-additional-data-graphs-by-prefix.md) |
